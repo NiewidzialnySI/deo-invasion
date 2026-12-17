@@ -76,6 +76,16 @@
   button:active { transform: translateY(1px); }
   .stats { font-size: 14px; color: #cfd8ee; margin: 0 0 14px; }
   .stats b { color: #ffd54f; font-size: 18px; }
+  #upgRow { display: grid; gap: 10px; margin: 0 0 14px; }
+  .upg {
+    background: rgba(255,255,255,.06); color: #eaf0ff;
+    border: 1px solid rgba(255,255,255,.16); box-shadow: none;
+    width: auto; max-width: none; min-height: 60px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 2px; border-radius: 14px;
+    font-size: 14px; font-weight: 800; text-align: left;
+  }
+  .upg small { font-weight: 600; font-size: 11.5px; color: #9fb0d4; }
+  .upg:active { transform: scale(.98); }
   .foot { margin: 14px 0 0; font-size: 11px; color: #7d8bb0; line-height: 1.4; }
   #banner {
     position: absolute; left: 0; right: 0; top: 30%; text-align: center; pointer-events: none;
@@ -108,6 +118,7 @@
         <h1 id="ovTitle">Deo <span>Invasion</span></h1>
         <p class="sub" id="ovText">Dezodoranty ruszyły atak. Strzelaj, zanim zdobędą grunt.</p>
         <p class="keys" id="ovKeys">Ruch: przeciągnij palcem / mysz / <kbd>←</kbd><kbd>→</kbd> <kbd>A</kbd><kbd>D</kbd><br>Strzelanie automatyczne · pauza przyciskiem lub <kbd>P</kbd> · dźwięk <kbd>M</kbd></p>
+        <div id="upgRow" hidden></div>
         <div class="stats" id="ovStats" hidden></div>
         <button id="ovBtn">Zacznij grać</button>
         <p class="foot">Gra-parodia. Nazwy marek użyte wyłącznie jako oznaczenia — to nie oficjalna gra ani produkt.</p>
@@ -131,6 +142,7 @@
   const ovKeys = document.getElementById('ovKeys');
   const ovStats = document.getElementById('ovStats');
   const ovBtn = document.getElementById('ovBtn');
+  const upgRow = document.getElementById('upgRow');
   const bannerEl = document.getElementById('banner');
   const muteBtn = document.getElementById('mute');
   const pauseBtn = document.getElementById('pause');
@@ -163,19 +175,34 @@
   let best = Number(localStorage.getItem(BEST_KEY) || 0) || 0;
 
   const G = {
-    mode: 'menu', // menu | playing | paused | over
+    mode: 'menu', // menu | playing | paused | over | upgrade
     W: 0, H: 0, dpr: 1,
     score: 0, wave: 1, lives: 3, kills: 0,
     time: 0, fireCd: 0, doubleUntil: 0, shake: 0,
     player: { x: 0, y: 0, w: 44, h: 30, inv: 0, vx: 0 },
-    enemies: [], bullets: [], particles: [], popups: [], pickups: [],
+    enemies: [], bullets: [], enemyBullets: [], particles: [], popups: [], pickups: [],
     grid: null, dir: 1, total: 0, alive: 0, offX: 0,
+    shootTimer: 2.5,
+    upg: { fire: 0, spread: 0, speed: 0, life: 0, magnet: 0, longer: 0 },
     stars: [],
     keys: { left: false, right: false },
     pointer: { active: false, x: 0 }
   };
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const levelOf = (wave) => Math.floor((wave - 1) / 3) + 1;
+  const waveInLevel = (wave) => ((wave - 1) % 3) + 1;
+  const waveLabel = (wave) => 'P' + levelOf(wave) + '·F' + waveInLevel(wave) + '/3';
+
+  // Ulepszenia do wyboru po każdym poziomie (wzorce z arcade + roguelite)
+  const UPGRADES = [
+    { id: 'fire',   name: 'Szybki spust',    desc: 'Strzelasz coraz częściej', max: 4 },
+    { id: 'spread', name: 'Szeroki strzał',  desc: '+1 pocisk w wachlarzu', max: 2 },
+    { id: 'speed',  name: 'Silniki',         desc: 'Statek porusza się szybciej', max: 3 },
+    { id: 'life',   name: 'Dodatkowe życie', desc: '+1 życie (max 5)', max: 9 },
+    { id: 'magnet', name: 'Magnes',          desc: 'Power-upy lecą do Ciebie', max: 1 },
+    { id: 'longer', name: 'Trwały ładunek',  desc: 'Power-up 2x działa dłużej', max: 2 }
+  ];
 
   function vibrate(ms) {
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
@@ -228,17 +255,30 @@
   function buildWave(wave) {
     const cols = G.W < 560 ? 5 : 7;
     const baseRows = Math.min(2 + Math.floor((wave - 1) / 2), 5);
-    const eW = Math.max(22, Math.min(58, (G.W - 72) / (cols + 0.22 * (cols - 1))));
-    const eH = Math.round(eW * 1.9);
+    const eW0 = Math.max(22, Math.min(58, (G.W - 72) / (cols + 0.22 * (cols - 1))));
+
+    const playerY = G.player.y || G.H - 80;
+    const topLimit = Math.max(44, G.H * 0.08);
+    const bottomLimit = playerY - 14;
+    const avail = Math.max(140, bottomLimit - topLimit);
+    const wantedRows = Math.min(baseRows, 5);
+
+    // skaluj wysokość sticków tak, by formacja mieściła się z zapasem na 2 kroki schodzenia
+    const needFactor = wantedRows + (wantedRows - 1) * 0.22 + 2 * 0.45;
+    const maxEh = Math.floor(avail / needFactor);
+    let eH = Math.round(eW0 * 1.9);
+    let eW = eW0;
+    if (eH > maxEh) {
+      eH = Math.max(36, maxEh);
+      eW = Math.min(eW, Math.max(22, Math.round(eH / 1.9)));
+    }
+
     const gapX = Math.max(4, eW * 0.22);
     const gapY = Math.max(6, eH * 0.22);
     const totalW = cols * eW + (cols - 1) * gapX;
     const x0 = (G.W - totalW) / 2;
 
-    const playerY = G.player.y || G.H - 80;
-    const topLimit = Math.max(44, G.H * 0.08);
-    const bottomLimit = playerY - 14;
-    let rows = baseRows;
+    let rows = wantedRows;
     const fits = (r) => topLimit + r * eH + (r - 1) * gapY <= bottomLimit;
     while (rows > 2 && !fits(rows)) rows--;
 
@@ -277,7 +317,7 @@
 
   function updateHud() {
     scoreEl.textContent = String(G.score);
-    waveEl.textContent = String(G.wave);
+    waveEl.textContent = waveLabel(G.wave);
     livesEl.textContent = G.lives > 0 ? '❤️'.repeat(G.lives) : '—';
   }
 
@@ -294,7 +334,10 @@
     ovKeys.innerHTML = keys || '';
     ovStats.hidden = !stats;
     ovStats.innerHTML = stats || '';
-    ovBtn.textContent = btn;
+    ovBtn.hidden = !btn;
+    if (btn) ovBtn.textContent = btn;
+    upgRow.hidden = true;
+    upgRow.innerHTML = '';
     overlay.classList.remove('hidden');
   }
 
@@ -307,7 +350,7 @@
     pauseBtn.textContent = '⏸️';
     showOverlay(
       'Deo <span>Invasion</span>',
-      'Dezodoranty ruszyły atak. Strzelaj, zanim zdobędą grunt.',
+      'Dezodoranty ruszyły atak. Przechodź poziomy, wybieraj ulepszenia i odbij atak.',
       'Ruch: przeciągnij palcem / mysz / <kbd>←</kbd><kbd>→</kbd> <kbd>A</kbd><kbd>D</kbd><br>Strzelanie automatyczne · pauza przyciskiem lub <kbd>P</kbd> · dźwięk <kbd>M</kbd>',
       best > 0 ? 'Twój rekord: <b>' + best + '</b>' : null,
       'Zacznij grać'
@@ -318,6 +361,9 @@
     ensureAudio();
     G.mode = 'playing';
     G.score = 0; G.wave = 1; G.lives = 3; G.kills = 0;
+    G.upg = { fire: 0, spread: 0, speed: 0, life: 0, magnet: 0, longer: 0 };
+    G.enemyBullets.length = 0;
+    G.shootTimer = 2.5;
     G.bullets.length = 0; G.particles.length = 0; G.popups.length = 0; G.pickups.length = 0;
     G.doubleUntil = 0; G.fireCd = 0; G.shake = 0;
     G.player.x = G.W / 2; G.player.vx = 0; G.player.inv = 0;
@@ -342,9 +388,57 @@
       'Koniec gry',
       newBest ? 'Nowy rekord!' : 'Dezodorantów udało się zdobyć grunt.',
       '',
-      'Wynik: <b>' + G.score + '</b> · Rekord: <b>' + best + '</b> · Fala: <b>' + G.wave + '</b>',
+      'Wynik: <b>' + G.score + '</b> · Rekord: <b>' + best + '</b> · Poziom: <b>' + levelOf(G.wave) + '</b>',
       'Zagraj ponownie'
     );
+  }
+
+  // Wybór ulepszenia po każdym poziomie
+  function offerUpgrade() {
+    const pool = UPGRADES.filter(u => G.upg[u.id] < u.max);
+    if (!pool.length) return false;
+    const bag = pool.slice();
+    const opts = [];
+    while (opts.length < Math.min(3, bag.length)) {
+      opts.push(bag.splice(Math.floor(Math.random() * bag.length), 1)[0]);
+    }
+    G.mode = 'upgrade';
+    ovTitle.innerHTML = 'Poziom ' + levelOf(G.wave);
+    ovText.textContent = 'Wybierz jedno ulepszenie:';
+    ovKeys.innerHTML = '';
+    ovStats.hidden = true;
+    ovBtn.hidden = true;
+    upgRow.hidden = false;
+    upgRow.innerHTML = '';
+    for (const u of opts) {
+      const b = document.createElement('button');
+      b.className = 'upg';
+      const t = document.createElement('b');
+      t.textContent = u.name;
+      const s = document.createElement('small');
+      s.textContent = u.desc;
+      b.appendChild(t);
+      b.appendChild(s);
+      b.addEventListener('click', () => applyUpgrade(u.id));
+      upgRow.appendChild(b);
+    }
+    overlay.classList.remove('hidden');
+    beep(660, 0.1, 'triangle', 0.04);
+    setTimeout(() => beep(880, 0.12, 'triangle', 0.04), 120);
+    return true;
+  }
+
+  function applyUpgrade(id) {
+    G.upg[id]++;
+    if (id === 'life') G.lives = Math.min(5, G.lives + 1);
+    upgRow.hidden = true;
+    upgRow.innerHTML = '';
+    ovBtn.hidden = false;
+    buildWave(G.wave);
+    updateHud();
+    G.mode = 'playing';
+    hideOverlay();
+    showBanner('Poziom ' + levelOf(G.wave));
   }
 
   function setPaused(paused) {
@@ -416,10 +510,10 @@
     const speed = Math.max(520, G.H * 1.7);
     const y = p.y - p.h - 6;
     const double = G.doubleUntil > G.time;
-    const spots = double
-      ? [-p.w * 0.7, -p.w * 0.35, 0, p.w * 0.35, p.w * 0.7]
-      : [-p.w * 0.32, 0, p.w * 0.32];
-    for (const off of spots) {
+    const n = Math.min(double ? 7 : 5, (double ? 5 : 3) + G.upg.spread);
+    const span = (double ? 1.4 : 0.64) * p.w;
+    for (let i = 0; i < n; i++) {
+      const off = n === 1 ? 0 : (i / (n - 1) - 0.5) * span;
       G.bullets.push({ x: p.x + off - 2.5, y, w: 5, h: 16, vy: -speed });
     }
     beep(740, 0.05, 'square', 0.016);
@@ -432,6 +526,7 @@
     G.shake = 14;
     beep(150, 0.22, 'sawtooth', 0.05);
     vibrate(60);
+    G.enemyBullets.length = 0;
     if (G.lives <= 0) {
       gameOver();
       return;
@@ -441,11 +536,27 @@
     updateHud();
   }
 
+  function hitPlayer() {
+    G.lives--;
+    G.player.inv = 1.6;
+    G.shake = 14;
+    beep(150, 0.22, 'sawtooth', 0.05);
+    vibrate(60);
+    G.enemyBullets.length = 0;
+    spawnParticle(G.player.x, G.player.y - 15, 12, '#ff80ab', 160);
+    if (G.lives <= 0) {
+      gameOver();
+      return;
+    }
+    updateHud();
+  }
+
   function update(dt) {
     G.time += dt;
 
     if (scoreEl.textContent !== String(G.score)) scoreEl.textContent = String(G.score);
-    if (waveEl.textContent !== String(G.wave)) waveEl.textContent = String(G.wave);
+    const wl = waveLabel(G.wave);
+    if (waveEl.textContent !== wl) waveEl.textContent = wl;
     const hearts = G.lives > 0 ? '❤️'.repeat(G.lives) : '—';
     if (livesEl.textContent !== hearts) livesEl.textContent = hearts;
 
@@ -476,7 +587,7 @@
     let dir = 0;
     if (G.keys.left) dir -= 1;
     if (G.keys.right) dir += 1;
-    const maxSpeed = Math.max(300, G.W * 1.05);
+    const maxSpeed = Math.max(300, G.W * 1.05) * (1 + 0.2 * G.upg.speed);
 
     if (dir !== 0) {
       G.pointer.active = false;
@@ -495,7 +606,8 @@
     G.fireCd -= dt;
     if (G.fireCd <= 0) {
       shoot();
-      G.fireCd = G.doubleUntil > G.time ? 0.08 : 0.15;
+      G.fireCd = Math.max(G.doubleUntil > G.time ? 0.045 : 0.06,
+        (G.doubleUntil > G.time ? 0.08 : 0.15) * Math.pow(0.85, G.upg.fire));
     }
 
     for (let i = G.bullets.length - 1; i >= 0; i--) {
@@ -535,10 +647,16 @@
     }
 
     if (G.alive === 0) {
+      const prevLevel = levelOf(G.wave);
       G.wave++;
-      buildWave(G.wave);
+      G.enemyBullets.length = 0;
       updateHud();
-      showBanner('Fala ' + G.wave);
+      if (levelOf(G.wave) > prevLevel && offerUpgrade()) {
+        G.fireCd = Math.min(G.fireCd, 0.3);
+        return;
+      }
+      buildWave(G.wave);
+      showBanner(waveInLevel(G.wave) === 1 ? 'Poziom ' + levelOf(G.wave) : 'Fala ' + waveInLevel(G.wave));
       beep(520, 0.1, 'triangle', 0.04);
       setTimeout(() => beep(700, 0.12, 'triangle', 0.04), 110);
       G.fireCd = Math.min(G.fireCd, 0.3);
@@ -547,9 +665,10 @@
 
     const aliveList = G.enemies.filter(e => e.alive);
     const frac = 1 - G.alive / G.total;
-    const spd = (12 + G.wave * 3) * (1 + frac * 1.0);
+    const lvl = levelOf(G.wave);
+    const spd = (12 + G.wave * 3) * (1 + frac * 1.0) * Math.min(2.2, 1 + 0.12 * (lvl - 1));
     const dx = G.dir * spd * dt;
-    const drop = Math.max(10, G.grid.eH * 0.45);
+    const drop = Math.max(10, G.grid.eH * 0.45 * Math.min(1.6, 1 + 0.08 * (lvl - 1)));
 
     // formacja chodzi w zakresie +/- amp; na krańcu skręca i schodzi niżej
     const amp = Math.max(24, Math.min(80, G.W * 0.12));
@@ -572,14 +691,42 @@
     }
     if (escaped) resetFormation();
 
+    // wrogowie strzelają od poziomu 2
+    if (lvl >= 2 && aliveList.length) {
+      G.shootTimer -= dt;
+      if (G.shootTimer <= 0) {
+        const s = aliveList[Math.floor(Math.random() * aliveList.length)];
+        G.enemyBullets.push({ x: s.x + s.w / 2 - 2.5, y: s.y + s.h, w: 5, h: 12, vy: 150 + 25 * lvl });
+        beep(300, 0.05, 'square', 0.012);
+        G.shootTimer = Math.max(0.7, 2.4 - 0.18 * lvl) * (0.6 + Math.random() * 0.8);
+      }
+    }
+
+    // pociski wrogów
+    for (let i = G.enemyBullets.length - 1; i >= 0; i--) {
+      const eb = G.enemyBullets[i];
+      eb.y += eb.vy * dt;
+      if (eb.y > G.H + 20) { G.enemyBullets.splice(i, 1); continue; }
+      if (p.inv <= 0 &&
+          eb.x < p.x + p.w / 2 && eb.x + eb.w > p.x - p.w / 2 &&
+          eb.y + eb.h > p.y - p.h && eb.y < p.y) {
+        G.enemyBullets.splice(i, 1);
+        hitPlayer();
+        if (G.mode !== 'playing') return;
+      }
+    }
+
     for (let i = G.pickups.length - 1; i >= 0; i--) {
       const k = G.pickups[i];
       k.y += k.vy * dt;
       k.phase += dt;
+      if (G.upg.magnet) {
+        k.x += clamp(p.x - k.x, -170 * dt, 170 * dt);
+      }
       if (k.y - k.h > p.y + 40) { G.pickups.splice(i, 1); continue; }
       if (k.x < p.x + p.w / 2 && k.x + k.w > p.x - p.w / 2 && k.y + k.h > p.y - p.h) {
         G.pickups.splice(i, 1);
-        G.doubleUntil = G.time + 8;
+        G.doubleUntil = G.time + 8 + 4 * G.upg.longer;
         beep(880, 0.09, 'triangle', 0.04);
         setTimeout(() => beep(1180, 0.12, 'triangle', 0.04), 90);
         spawnParticle(k.x + k.w / 2, k.y + k.h / 2, 14, '#ffd54f', 180);
@@ -889,6 +1036,20 @@
       ctx.shadowColor = '#ffd54f';
       ctx.shadowBlur = 10;
       roundRect(b.x, b.y, b.w, b.h, b.w / 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // pociski wrogów
+    ctx.save();
+    for (const eb of G.enemyBullets) {
+      ctx.fillStyle = 'rgba(255,82,132,.3)';
+      roundRect(eb.x, eb.y - eb.h * 0.7, eb.w, eb.h * 0.7, eb.w / 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff80ab';
+      ctx.shadowColor = '#ff4081';
+      ctx.shadowBlur = 8;
+      roundRect(eb.x, eb.y, eb.w, eb.h, eb.w / 2);
       ctx.fill();
     }
     ctx.restore();
