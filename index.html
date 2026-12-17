@@ -75,7 +75,14 @@
   #banner {
     position: absolute; left: 0; right: 0; top: 30%; text-align: center; pointer-events: none;
     font-weight: 900; font-size: clamp(22px, 6vw, 34px); color: #ffd54f;
-    text-shadow: 0 4px 18px rgba(0,0,0,.6); opacity: 0; transition: opacity .18s ease;
+    text-shadow: 0 4px 18px rgba(0,0,0,.6); opacity: 0;
+  }
+  #banner.show { animation: bannerPop 1.1s ease forwards; }
+  @keyframes bannerPop {
+    0% { opacity: 0; transform: translateY(-8px) scale(.96); }
+    12% { opacity: 1; transform: none; }
+    70% { opacity: 1; }
+    100% { opacity: 0; }
   }
 </style>
 </head>
@@ -122,11 +129,16 @@
   const muteBtn = document.getElementById('mute');
 
   const BRANDS = [
-    { name: 'REXONA', short: 'REX', main: '#1e88e5', dark: '#0d47a1', light: '#90caf9', ink: '#ffffff' },
-    { name: 'DOVE',   short: 'DOVE', main: '#eef1f6', dark: '#9aa3b2', light: '#ffffff', ink: '#222b38' },
-    { name: 'AXE',    short: 'AXE',  main: '#2e7d32', dark: '#1b5e20', light: '#a5d6a7', ink: '#ffffff' },
-    { name: 'SURE',   short: 'SURE', main: '#6a4c93', dark: '#3d2459', light: '#d1c4e9', ink: '#ffffff' },
-    { name: 'LYNX',   short: 'LYNX', main: '#00838f', dark: '#004d40', light: '#80deea', ink: '#ffffff' }
+    { name: 'REXONA', short: 'REX', main: '#1e88e5', dark: '#0d47a1', light: '#90caf9', ink: '#ffffff',
+      label: '#1565c0', accent: '#90caf9', labelInk: '#ffffff' },
+    { name: 'DOVE',   short: 'DOVE', main: '#eef1f6', dark: '#9aa3b2', light: '#ffffff', ink: '#222b38',
+      label: '#e95f9c', accent: '#f8bbd0', labelInk: '#ffffff' },
+    { name: 'AXE',    short: 'AXE',  main: '#2e7d32', dark: '#1b5e20', light: '#a5d6a7', ink: '#ffffff',
+      label: '#1b5e20', accent: '#a5d6a7', labelInk: '#ffffff' },
+    { name: 'SURE',   short: 'SURE', main: '#6a4c93', dark: '#3d2459', light: '#d1c4e9', ink: '#ffffff',
+      label: '#4a2b6b', accent: '#d1c4e9', labelInk: '#ffffff' },
+    { name: 'LYNX',   short: 'LYNX', main: '#00838f', dark: '#004d40', light: '#80deea', ink: '#ffffff',
+      label: '#006064', accent: '#80deea', labelInk: '#ffffff' }
   ];
 
   const BEST_KEY = 'deoInvasionBest';
@@ -183,14 +195,22 @@
 
   function buildWave(wave) {
     const cols = G.W < 560 ? 5 : 7;
-    const rows = Math.min(2 + Math.floor((wave - 1) / 2), 6);
-    const eW = Math.max(24, Math.min(60, (G.W - 80) / (cols + 0.22 * (cols - 1))));
-    const eH = Math.round(eW * 1.12);
+    const baseRows = Math.min(2 + Math.floor((wave - 1) / 2), 5);
+    const eW = Math.max(22, Math.min(58, (G.W - 72) / (cols + 0.22 * (cols - 1))));
+    const eH = Math.round(eW * 1.55);
     const gapX = Math.max(4, eW * 0.22);
-    const gapY = Math.max(6, eH * 0.3);
+    const gapY = Math.max(6, eH * 0.22);
     const totalW = cols * eW + (cols - 1) * gapX;
     const x0 = (G.W - totalW) / 2;
-    const y0 = clamp(G.H * 0.16, 54, G.H * 0.42);
+
+    const playerY = G.player.y || G.H - 80;
+    const topLimit = Math.max(44, G.H * 0.08);
+    const bottomLimit = playerY - 14;
+    let rows = baseRows;
+    const fits = (r) => topLimit + r * eH + (r - 1) * gapY <= bottomLimit;
+    while (rows > 2 && !fits(rows)) rows--;
+
+    const y0 = topLimit;
     G.grid = { eW, eH, gapX, gapY, x0, y0, totalW };
     G.enemies = [];
     for (let r = 0; r < rows; r++) {
@@ -229,9 +249,9 @@
 
   function showBanner(text) {
     bannerEl.textContent = text;
-    bannerEl.style.opacity = '1';
-    clearTimeout(G.bannerTimer);
-    G.bannerTimer = setTimeout(() => { bannerEl.style.opacity = '0'; }, 950);
+    bannerEl.classList.remove('show');
+    void bannerEl.offsetWidth;
+    bannerEl.classList.add('show');
   }
 
   function showOverlay(title, text, keys, stats, btn) {
@@ -447,7 +467,7 @@
           if (G.kills % 12 === 0) {
             G.pickups.push({
               x: clamp(40 + Math.random() * Math.max(40, G.W - 120), 20, G.W - 20),
-              y: -24, w: 34, h: 46, vy: 55, phase: Math.random() * 6
+              y: -24, w: 30, h: 52, vy: 55, phase: Math.random() * 6
             });
           }
           break;
@@ -473,7 +493,7 @@
     const minX = G.grid.x0;
     const maxX = G.grid.x0 + G.grid.totalW;
     const dx = G.dir * spd * dt;
-    const drop = Math.max(10, G.grid.eH * 0.6);
+    const drop = Math.max(10, G.grid.eH * 0.45);
 
     if ((G.dir > 0 && maxX + dx > G.W - 10) || (G.dir < 0 && minX + dx < 10)) {
       G.dir *= -1;
@@ -519,11 +539,11 @@
 
   // Stick DEO w sklepowej odsłonie: korpus, głowa produktu, etykieta, pokrętło, połysk
   function drawDeoStick(w, h, c, badge) {
-    const pad = Math.max(2, w * 0.08);
+    const pad = Math.max(2, w * 0.1);
     const cw = w - pad * 2;
-    const ch = h - pad * 1.4;
+    const ch = h - pad * 1.8;
     const x = -cw / 2;
-    const y = -ch / 2 + pad * 0.4;
+    const y = -ch / 2 + pad * 0.9;
 
     // cień
     ctx.fillStyle = 'rgba(0,0,0,.28)';
@@ -547,42 +567,55 @@
     roundRect(x + cw * 0.88, y + 2, cw * 0.12, ch - 4, cw * 0.05);
     ctx.fill();
 
+    // nakrętka na górze
+    const capW = cw * 0.76;
+    const capH = ch * 0.09;
+    roundRect(-capW / 2, y + ch * 0.01, capW, capH, capH * 0.4);
+    ctx.fillStyle = '#cfd8dc';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.35)';
+    ctx.stroke();
+
     // głowa produktu nad wiadrem
-    const gw = cw * 0.62;
-    const gh = ch * 0.19;
-    const gy = y + ch * 0.055;
-    roundRect(-gw / 2, gy, gw, gh, gw * 0.28);
+    const gw = cw * 0.46;
+    const gh = ch * 0.17;
+    const gy = y + ch * 0.13;
+    roundRect(-gw / 2, gy, gw, gh, gw * 0.3);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,.22)';
+    ctx.strokeStyle = 'rgba(0,0,0,.25)';
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.9)';
-    roundRect(-gw / 2 + gw * 0.12, gy + gh * 0.14, gw * 0.3, gh * 0.28, 2);
+    ctx.fillStyle = 'rgba(255,255,255,.95)';
+    roundRect(-gw / 2 + gw * 0.14, gy + gh * 0.16, gw * 0.26, gh * 0.3, 2);
     ctx.fill();
 
-    // etykieta
-    const lx = x + cw * 0.08;
-    const ly = y + ch * 0.34;
-    const lw = cw * 0.84;
-    const lh = ch * 0.36;
-    roundRect(lx, ly, lw, lh, cw * 0.08);
-    ctx.fillStyle = c.main;
+    // etykieta-owijka
+    const lx = x - cw * 0.02;
+    const ly = y + ch * 0.36;
+    const lw = cw * 1.04;
+    const lh = ch * 0.28;
+    roundRect(lx, ly, lw, lh, cw * 0.1);
+    ctx.fillStyle = c.label || c.main;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.9)';
-    ctx.lineWidth = Math.max(1, w * 0.03);
+    ctx.strokeStyle = 'rgba(255,255,255,.92)';
+    ctx.lineWidth = Math.max(1, w * 0.035);
     ctx.stroke();
+
+    ctx.fillStyle = c.accent || 'rgba(255,255,255,.35)';
+    roundRect(lx + lw * 0.08, ly + lh * 0.09, lw * 0.84, lh * 0.11, lh * 0.05);
+    ctx.fill();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const label = c.label || c.short || '';
-    const labelSize = fitFontSize(label, lw * 0.86, Math.max(8, Math.round(cw * 0.24)));
-    ctx.fillStyle = c.ink;
+    const label = c.labelText || c.label || '';
+    const labelSize = fitFontSize(label, lw * 0.82, Math.max(9, Math.round(cw * 0.3)));
+    ctx.fillStyle = c.labelInk || '#ffffff';
     ctx.font = '800 ' + labelSize + 'px system-ui, sans-serif';
-    ctx.fillText(label, lx + lw / 2, ly + lh * 0.4);
+    ctx.fillText(label, lx + lw / 2, ly + lh * 0.44);
 
-    ctx.font = '700 ' + Math.max(6, Math.round(labelSize * 0.4)) + 'px system-ui, sans-serif';
-    ctx.globalAlpha = 0.85;
-    ctx.fillText('DEO STICK', lx + lw / 2, ly + lh * 0.76);
+    ctx.font = '700 ' + Math.max(6, Math.round(labelSize * 0.36)) + 'px system-ui, sans-serif';
+    ctx.globalAlpha = 0.9;
+    ctx.fillText(c.sublabel || 'DEO STICK', lx + lw / 2, ly + lh * 0.76);
     ctx.globalAlpha = 1;
 
     // pokrętło na dole
@@ -607,6 +640,15 @@
       ctx.lineTo(gx, dy + dh - 2);
       ctx.stroke();
     }
+
+    // trzon pod pokrętłem
+    const sw = cw * 0.34;
+    const sh = ch * 0.09;
+    roundRect(-sw / 2, y + ch * 0.94, sw, sh, sw * 0.3);
+    ctx.fillStyle = '#9aa4aa';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.3)';
+    ctx.stroke();
 
     // połysk
     ctx.fillStyle = 'rgba(255,255,255,.35)';
@@ -642,8 +684,11 @@
       main: e.brand.main,
       dark: e.brand.dark,
       light: e.brand.light,
-      ink: e.brand.ink,
-      label: e.brand.name
+      label: e.brand.label,
+      accent: e.brand.accent,
+      labelInk: e.brand.labelInk,
+      labelText: e.brand.name,
+      sublabel: 'DEO STICK'
     }, false);
     ctx.restore();
   }
@@ -655,8 +700,15 @@
     ctx.shadowBlur = 16;
     ctx.translate(k.x, k.y + bob);
     drawDeoStick(k.w, k.h, {
-      main: '#ffd54f', dark: '#ff8f00', light: '#fff8e1', ink: '#20160a', label: '2x'
-    }, true);
+      main: '#ffd54f',
+      dark: '#ff8f00',
+      light: '#fff8e1',
+      label: '#ffd54f',
+      accent: '#fff8e1',
+      labelInk: '#20160a',
+      labelText: '2x',
+      sublabel: 'DEODORANT'
+    }, false);
     ctx.restore();
   }
 
